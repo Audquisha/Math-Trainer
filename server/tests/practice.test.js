@@ -12,6 +12,7 @@ const app = require('../app');
 const Practice = require('../model/Practice');
 const User = require('../model/User');
 const { createQuestion, generateQuestions } = require('../utils/practice');
+const { RANKED_TOPICS } = require('../utils/topics');
 const { updateRank } = require('../utils/rank');
 const { getQuestionDuration } = require('../../client/src/utils/questionTimer.js');
 
@@ -106,10 +107,15 @@ afterEach(() => {
 });
 
 describe('question generation', () => {
-  test.each([0, 1, 2, 3, 4, 5, 6])('rank %i draws three distinct questions with four unique choices', (rank) => {
+  const standingAt = (rank) => ({
+    rank,
+    ranks: Object.fromEntries(RANKED_TOPICS.map(topic => [topic.id, Math.max(rank, topic.minRank)])),
+  });
+
+  test.each([0, 1, 2, 3, 4, 5, 6])('mixed rank %i draws three distinct questions with four unique choices', (rank) => {
     const correctPositions = new Set();
     for (let attempt = 0; attempt < 300; attempt++) {
-      const questions = generateQuestions(rank);
+      const questions = generateQuestions('mixed', standingAt(rank));
       expect(questions).toHaveLength(3);
       expect(new Set(questions.map(q => q.prompt)).size).toBe(3);
       for (const question of questions) {
@@ -127,15 +133,16 @@ describe('question generation', () => {
     expect(correctPositions.size).toBe(4);
   });
 
-  test('question difficulty follows the rank and falls back to Kindergarten for invalid ranks', () => {
-    const answers = (rank) => Array.from({ length: 200 }, () => generateQuestions(rank)).flat().map(q => q.correctAnswer);
+  test('question difficulty follows the topic rank and falls back to the unlock level for invalid ranks', () => {
+    const answers = (rank) => Array.from({ length: 200 }, () => generateQuestions('addition', { rank: 0, ranks: { addition: rank } }))
+      .flat().map(q => q.correctAnswer);
     expect(Math.max(...answers(0))).toBeLessThanOrEqual(100);
     expect(Math.max(...answers(4))).toBeGreaterThan(100);
     expect(Math.min(...answers(6))).toBeLessThan(0);
     for (const rank of [undefined, null, -1, 2.5, '3']) {
       expect(Math.max(...answers(rank))).toBeLessThanOrEqual(100);
     }
-    expect(createQuestion(['0 + 0 = ?', 0], 10).choices.sort()).toEqual([0, 1, 2, 3]);
+    expect(createQuestion({ prompt: '0 + 0 = ?', answer: 0 }, 10).choices.sort()).toEqual([0, 1, 2, 3]);
   });
 });
 
@@ -187,7 +194,7 @@ describe('practice API', () => {
   });
 
   test('an unattempted practice has no score and creates no record', async () => {
-    const result = await api('get');
+    const result = await api('get', '/addition');
     expect(result.status).toBe(200);
     expect(result.body).toMatchObject({ attemptNumber: 0, accuracy: null, question: null, answeredCount: 0 });
     expect(save).not.toHaveBeenCalled();

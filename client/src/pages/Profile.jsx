@@ -7,6 +7,8 @@ import { rankInfo } from '../utils/rank'
 import { requestClasses } from '../api/classes'
 import Button from '../components/ui/Button'
 import { TextField } from '../components/ui/FormFields'
+import useTopics from '../hooks/useTopics'
+
 const show = (value, suffix = '') => (value == null ? '-' : `${Number(value.toFixed(1))}${suffix}`)
 
 function Stat({ label, value }) {
@@ -18,7 +20,20 @@ function Stat({ label, value }) {
   )
 }
 
+function TopicRank({ topic }) {
+  const rank = rankInfo(topic.rank)
+  return (
+    <li className={`flex items-center gap-3 rounded-lg border border-border px-3 py-2 text-left ${topic.unlocked ? '' : 'opacity-50'}`}>
+      <RankBadge rank={rank} className="size-8 shrink-0" />
+      <span className="flex-1 text-heading">{topic.label}</span>
+      <span className="text-sm">{topic.unlocked ? rank.label : `Unlocks at ${rankInfo(topic.minRank).label}`}</span>
+    </li>
+  )
+}
+
 export default function Profile() {
+  const { topics } = useTopics()
+  const rankedTopics = topics?.filter((topic) => topic.id !== 'mixed')
   const [profile, setProfile] = useState(null)
   const [stats, setStats] = useState(null)
   const [error, setError] = useState('')
@@ -95,6 +110,14 @@ export default function Profile() {
             <Stat label="Avg accuracy" value={show(stats.averageAccuracy, '%')} />
             <Stat label="Best" value={show(stats.bestAccuracy, '%')} />
           </dl>
+        </section>
+      )}
+      {!error && profile && rankedTopics && (
+        <section aria-labelledby="topic-ranks" className="mx-auto mt-8 max-w-md">
+          <h2 id="topic-ranks" className="mb-3 text-xl">Topic ranks</h2>
+          <ul className="flex flex-col gap-2">
+            {rankedTopics.map((topic) => <TopicRank key={topic.id} topic={topic} />)}
+          </ul>
         </section>
       )}
       {profile && profile.role === 'student' && (

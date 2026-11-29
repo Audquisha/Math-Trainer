@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { MAX_RANK, TOPIC_IDS } = require('../utils/topics');
 
 const questionSchema = new mongoose.Schema({
   prompt: { type: String, default: null },
@@ -21,6 +22,8 @@ const questionSchema = new mongoose.Schema({
 
 const practiceSchema = new mongoose.Schema({
   username: { type: String, required: true},
+  topic: { type: String, required: true, enum: TOPIC_IDS },
+  rank: { type: Number, required: true, min: 0, max: MAX_RANK },
   attemptNumber: { type: Number, required: true, min: 1 },
   accuracy: { type: Number, default: 0, min: 0, max: 100 },
   timeStarted: { type: Date, required: true },
@@ -30,6 +33,6 @@ const practiceSchema = new mongoose.Schema({
     validate: questions => questions.length === 3,
   },
 }, { optimisticConcurrency: true });
-practiceSchema.index({ username: 1, attemptNumber: 1 }, { unique: true });
+practiceSchema.index({ username: 1, topic: 1, attemptNumber: 1 }, { unique: true });
 
 module.exports = mongoose.model('Practice', practiceSchema);
