@@ -8,11 +8,12 @@ const { updateRank } = require('../utils/rank');
 router.use((req, res, next) => {
   const token = req.get('Authorization')?.match(/^Bearer (\S+)$/)?.[1];
   try {
-    const decoded = jwt.verify(token, process.env.ACCESS_TOKEN_SECRET, { algorithms: ['HS256'] });
-    if (typeof decoded.UserInfo?.username !== 'string' || !decoded.UserInfo.username) {
+    const decoded = jwt.verify(token, process.env.ACCESS_TOKEN_SECRET, {algorithms: ['HS256']});
+    const username = decoded?.UserInfo?.username;
+    if (typeof username !== 'string' || !username.trim()) {
       return res.sendStatus(401);
     }
-    req.profileUsername = decoded.UserInfo.username;
+    req.profileUsername = String(decoded.UserInfo.username).trim();
     next();
   } catch {
     res.sendStatus(401);
@@ -21,7 +22,7 @@ router.use((req, res, next) => {
 
 router.get('/', async (req, res) => {
     await updateRank(req.profileUsername);
-    const user = await User.findOne({ username: req.profileUsername }, null, { sanitizeFilter: true });
+    const user = await User.findOne({username: req.profileUsername});
     if (!user){
         return res.status(404).json({message: "User not found!"});
     }
