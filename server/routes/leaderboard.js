@@ -5,6 +5,7 @@ const { PASS_ACCURACY } = require('../utils/rank');
 const Class = require('../model/Class');
 const User = require('../model/User');
 const { isValidClassCode } = require('../utils/validation');
+const { isTopicId, topicRankFor } = require('../utils/topics');
 
 const router = express.Router();
 const LEADERBOARD_SIZE = 50;
@@ -82,7 +83,15 @@ const buildLeaderboardPipeline = (matchStage) => [
       avgScore: { $avg: '$accuracy' },
     },
   },
-  { $lookup: { from: 'users', localField: '_id', foreignField: 'username', as: 'user' } },
+  {
+    $lookup: {
+      from: 'users',
+      localField: '_id',
+      foreignField: 'username',
+      pipeline: [{ $project: { _id: 0, role: 1, rank: 1, ranks: 1 } }],
+      as: 'user',
+    },
+  },
   { $unwind: '$user' },
   { $match: { 'user.role': 'student' } },
   { $sort: { totalPasses: -1, avgScore: -1, totalAttempts: -1, _id: 1 } },
@@ -93,10 +102,16 @@ router.use(authenticateLeaderboard);
 
 router.get('/', async (req, res, next) => {
   try {
+    const rawTopic = req.query?.topic;
+    if (!isTopicId(rawTopic)) {
+      return res.status(400).json({ message: 'A valid topic is required.' });
+    }
+    const topic = String(rawTopic);
+
     const authContext = await resolveAuthenticatedUser(req, res);
     if (!authContext) return;
 
-    const matchStage = { completedAt: { $ne: null } };
+    const matchStage = { completedAt: { $ne: null }, topic: { $eq: topic } };
     const rawClassCode = req.query?.classCode;
 
     if (rawClassCode !== undefined) {
@@ -111,7 +126,7 @@ router.get('/', async (req, res, next) => {
       rows.map((row, index) => ({
         place: index + 1,
         username: row._id,
-        rank: row.user.rank ?? 0,
+        rank: topicRankFor(topic, row.user),
         passes: row.totalPasses,
         averageAccuracy: row.avgScore,
         attempts: row.totalAttempts,

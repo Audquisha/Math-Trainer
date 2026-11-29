@@ -1,9 +1,12 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { requestLeaderboard } from '../api/leaderboard'
+import TopicPicker from '../components/practice/TopicPicker'
 import RankBadge from '../components/ui/RankBadge'
 import Button from '../components/ui/Button'
 import { SelectField } from '../components/ui/FormFields'
+import useSelectedTopic from '../hooks/useSelectedTopic'
+import useTopics from '../hooks/useTopics'
 import { rankInfo } from '../utils/rank'
 
 function Entry({ entry }) {
@@ -38,6 +41,9 @@ function LeaderboardList({ entries, error, emptyMessage, onHome }) {
 }
 
 export default function Leaderboard() {
+  const { topics, error: topicsError } = useTopics()
+  const [topic, selectTopic] = useSelectedTopic(topics)
+  const topicId = topic?.id
   const [entries, setEntries] = useState(null)
   const [error, setError] = useState('')
   const [scope, setScope] = useState('everyone')
@@ -68,10 +74,10 @@ export default function Leaderboard() {
   }, [navigate])
 
   useEffect(() => {
-    if (scope === 'class' && !classCode) return
+    if (!topicId || (scope === 'class' && !classCode)) return
     const controller = new AbortController()
-    const path = scope === 'class' ? `?classCode=${encodeURIComponent(classCode)}` : ''
-    requestLeaderboard('get', path, undefined, controller.signal)
+    const query = new URLSearchParams({ topic: topicId, ...(scope === 'class' && { classCode }) })
+    requestLeaderboard('get', `?${query}`, undefined, controller.signal)
       .then(setEntries)
       .catch((err) => {
         if (err.response?.status === 401) {
@@ -82,7 +88,14 @@ export default function Leaderboard() {
         }
       })
     return () => controller.abort()
-  }, [navigate, scope, classCode])
+  }, [navigate, scope, classCode, topicId])
+
+  const chooseTopic = (next) => {
+    if (next === topicId) return
+    setEntries(null)
+    setError('')
+    selectTopic(next)
+  }
 
   const chooseScope = (next) => {
     if (next === scope) return
@@ -102,6 +115,7 @@ export default function Leaderboard() {
     <main className="mx-auto max-w-[1126px] p-5 text-center">
       <h1 className="mb-6 text-4xl">Leaderboard</h1>
       <div className="mb-6 flex flex-col items-center gap-3">
+        {topics && <TopicPicker topics={topics} value={topicId} onChange={chooseTopic} />}
         <div className="flex gap-2">
           <Button
             aria-pressed={scope === 'everyone'}
@@ -135,9 +149,9 @@ export default function Leaderboard() {
         : (
           <LeaderboardList
             entries={entries}
-            error={error}
-            emptyMessage={scope === 'class' ? 'No one in this class has completed a practice yet.' : 'No one has completed a practice yet.'}
-            onHome={() => navigate('/home')}
+            error={error || topicsError}
+            emptyMessage={`${scope === 'class' ? 'No one in this class' : 'No one'} has completed a ${topic?.label} practice yet.`}
+            onHome={() => navigate(`/home?topic=${topicId}`)}
           />
         )}
     </main>

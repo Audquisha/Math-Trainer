@@ -14,7 +14,7 @@ export async function requestPractice(method = 'get', path = '', data, signal, r
     response = await api(config)
   } catch (err) {
     const retryAfterMs = err.response?.data?.retryAfterMs
-    if (!retryTimeout || path !== '/answer' || data?.selectedAnswer !== null || err.response?.status !== 409
+    if (!retryTimeout || !path.endsWith('/answer') || data?.selectedAnswer !== null || err.response?.status !== 409
         || !Number.isFinite(retryAfterMs) || retryAfterMs <= 0) throw err
     await new Promise(resolve => setTimeout(resolve, Math.ceil(retryAfterMs)))
     return requestPractice(method, path, data, signal, false)

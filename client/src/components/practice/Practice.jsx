@@ -61,10 +61,10 @@ function Question({ question, attemptNumber, busy, onRequest }) {
   )
 }
 
-export default function Practice({ practice, busy, onRequest, onClose }) {
+export default function Practice({ practice, topicLabel, busy, onRequest, onClose }) {
   return (
     <section className="flex flex-col gap-3">
-      <p>Attempt {practice.attemptNumber} | Accuracy: {practice.accuracy}%</p>
+      <p>{topicLabel} | Attempt {practice.attemptNumber} | Accuracy: {practice.accuracy}%</p>
       {practice.completed ? (
         <>
           <h2 className="text-2xl">Practice complete</h2>

@@ -1,6 +1,6 @@
 process.env.ACCESS_TOKEN_SECRET = 'settings-test-secret';
 
-jest.mock('../utils/rank', () => ({ updateRank: jest.fn() }));
+jest.mock('../utils/rank', () => ({ updateRanks: jest.fn() }));
 
 const express = require('express');
 const request = require('supertest');

@@ -1,7 +1,6 @@
 const express = require('express');
 const jwt = require('jsonwebtoken');
 const Practice = require('../model/Practice');
-const User = require('../model/User');
 const {
   generateQuestions,
   questionPrompt,
@@ -13,7 +12,8 @@ const {
   startQuestion,
   practiceResponse,
 } = require('../utils/practice');
-const { PASS_ACCURACY, rankFromPasses, updateRank } = require('../utils/rank');
+const { updateRanks } = require('../utils/rank');
+const { MIXED_TOPIC, RANKED_TOPICS, findTopic, isTopicId, isUnlocked, topicRankFor } = require('../utils/topics');
 
 const router = express.Router();
 
@@ -26,9 +26,9 @@ const sanitizeUsername = (username) => {
   return String(username).trim();
 };
 
-const latestPractice = (username) => {
+const latestPractice = (username, topic) => {
   const safeUsername = sanitizeUsername(username);
-  return Practice.findOne({ username: { $eq: safeUsername } }).sort({ attemptNumber: -1 });
+  return Practice.findOne({ username: { $eq: safeUsername }, topic: { $eq: topic } }).sort({ attemptNumber: -1 });
 };
 
 const completedFilter = (username) => {
@@ -36,35 +36,42 @@ const completedFilter = (username) => {
   return { username: { $eq: safeUsername }, completedAt: { $ne: null } };
 };
 
-const userRank = async (username) => {
-  const safeUsername = sanitizeUsername(username);
-  const userDoc = await User.findOne({ username: { $eq: safeUsername } })
-    .select('rank')
-    .lean()
-    .exec();
-  return userDoc?.rank ?? 0;
-};
-
 const savePractice = async (practice) => {
   await practice.save();
   if (practice.completedAt) {
-    await updateRank(practice.username);
+    await updateRanks(practice.username);
   }
 };
 
-const createNewAttempt = async (username, attemptNumber, now) => {
+const createNewAttempt = async (username, topic, attemptNumber, now) => {
   const safeUsername = sanitizeUsername(username);
-  const rank = await userRank(safeUsername);
+  const standing = await updateRanks(safeUsername);
+  if (!isUnlocked(findTopic(topic), standing.rank)) {
+    throw Object.assign(new Error('Rank up to unlock this topic.'), { status: 403 });
+  }
+
   const attempt = new Practice({
     username: safeUsername,
+    topic,
+    rank: topicRankFor(topic, standing),
     attemptNumber,
     timeStarted: new Date(now),
-    questions: generateQuestions(rank),
+    questions: generateQuestions(topic, standing),
   });
   startQuestion(attempt, now);
   await attempt.save();
   return attempt;
 };
+
+const topicSummaries = (standing) =>
+  [MIXED_TOPIC, ...RANKED_TOPICS].map((topic) => ({
+    id: topic.id,
+    label: topic.label,
+    symbol: topic.symbol,
+    minRank: topic.minRank,
+    rank: topicRankFor(topic.id, standing),
+    unlocked: isUnlocked(topic, standing.rank),
+  }));
 
 const sendPractice = (req, res, practice) => {
   const now = Date.now();
@@ -77,7 +84,7 @@ const sendPractice = (req, res, practice) => {
 const withPracticeUser = (handler) => async (req, res, next) => {
   try {
     const safeUsername = sanitizeUsername(req.practiceUsername);
-    return await handler(req, res, safeUsername);
+    return await handler(req, res, safeUsername, req.practiceTopic);
   } catch (err) {
     return next(err);
   }
@@ -112,45 +119,94 @@ const authenticatePractice = (req, res, next) => {
 
 router.use(authenticatePractice);
 
-router.get('/', withPracticeUser(async (req, res, safeUsername) => {
-  const practice = await latestPractice(safeUsername);
+router.param('topic', (req, res, next, topic) => {
+  if (!isTopicId(topic)) {
+    return res.status(404).json({ message: 'Unknown topic.' });
+  }
+  req.practiceTopic = topic;
+  return next();
+});
+
+router.get('/topics', withPracticeUser(async (req, res, safeUsername) => {
+  const standing = await updateRanks(safeUsername);
+  return res.json({ rank: standing.rank, topics: topicSummaries(standing) });
+}));
+
+router.get('/stats', withPracticeUser(async (req, res, safeUsername) => {
+  const [stats] = await Practice.aggregate([
+    { $match: completedFilter(safeUsername) },
+    {
+      $group: {
+        _id: null,
+        attempts: { $sum: 1 },
+        averageAccuracy: { $avg: '$accuracy' },
+        bestAccuracy: { $max: '$accuracy' },
+        seconds: { $sum: { $sum: '$questions.elapsedSeconds' } },
+        timed: {
+          $sum: {
+            $size: {
+              $filter: { input: '$questions', cond: { $isNumber: '$$this.elapsedSeconds' } },
+            },
+          },
+        },
+        questions: { $sum: { $size: '$questions' } },
+        timeouts: {
+          $sum: {
+            $size: { $filter: { input: '$questions', cond: '$$this.timedOut' } },
+          },
+        },
+      },
+    },
+  ]);
+
+  return res.json({
+    attempts: stats?.attempts ?? 0,
+    averageAccuracy: stats?.averageAccuracy ?? null,
+    bestAccuracy: stats?.bestAccuracy ?? null,
+    averageSecondsPerQuestion: stats?.timed ? stats.seconds / stats.timed : null,
+    timeoutRate: stats?.questions ? stats.timeouts / stats.questions : null,
+  });
+}));
+
+router.get('/:topic', withPracticeUser(async (req, res, safeUsername, topic) => {
+  const practice = await latestPractice(safeUsername, topic);
 
   if (practice && expireQuestion(practice, Date.now())) {
     await savePractice(practice);
   } else if (practice?.completedAt) {
-    await updateRank(practice.username);
+    await updateRanks(practice.username);
   }
 
   return sendPractice(req, res, practice);
 }));
 
-router.post('/start', withPracticeUser(async (req, res, safeUsername) => {
-  let practice = await latestPractice(safeUsername);
+router.post('/:topic/start', withPracticeUser(async (req, res, safeUsername, topic) => {
+  let practice = await latestPractice(safeUsername, topic);
   const now = Date.now();
 
   if (!practice) {
-    practice = await createNewAttempt(safeUsername, 1, now);
+    practice = await createNewAttempt(safeUsername, topic, 1, now);
   } else {
     const expired = expireQuestion(practice, now);
     const started = startQuestion(practice, now);
     if (expired || started) {
       await savePractice(practice);
     } else if (practice.completedAt) {
-      await updateRank(practice.username);
+      await updateRanks(practice.username);
     }
   }
 
   return sendPractice(req, res, practice);
 }));
 
-router.post('/retry', withPracticeUser(async (req, res, safeUsername) => {
+router.post('/:topic/retry', withPracticeUser(async (req, res, safeUsername, topic) => {
   const rawAttemptNumber = req.body?.attemptNumber;
   if (!Number.isInteger(rawAttemptNumber) || rawAttemptNumber < 1) {
     return res.status(400).json({ message: 'An attempt number is required.' });
   }
   const safeAttemptNumber = Number(rawAttemptNumber);
 
-  const latest = await latestPractice(safeUsername);
+  const latest = await latestPractice(safeUsername, topic);
   if (!latest) {
     return res.status(404).json({ message: 'Start a practice first.' });
   }
@@ -161,16 +217,14 @@ router.post('/retry', withPracticeUser(async (req, res, safeUsername) => {
   const now = Date.now();
   if (!latest.completedAt) {
     forfeitPractice(latest, now);
-    await savePractice(latest);
-  } else {
-    await updateRank(safeUsername);
+    await latest.save();
   }
 
-  const practice = await createNewAttempt(safeUsername, latest.attemptNumber + 1, now);
+  const practice = await createNewAttempt(safeUsername, topic, latest.attemptNumber + 1, now);
   return sendPractice(req, res, practice);
 }));
 
-router.post('/answer', withPracticeUser(async (req, res, safeUsername) => {
+router.post('/:topic/answer', withPracticeUser(async (req, res, safeUsername, topic) => {
   const rawAttemptNumber = req.body?.attemptNumber;
   const rawQuestionId = req.body?.questionId;
   const rawSelectedAnswer = req.body?.selectedAnswer;
@@ -189,7 +243,7 @@ router.post('/answer', withPracticeUser(async (req, res, safeUsername) => {
   const safeQuestionId = String(rawQuestionId).trim();
   const safeSelectedAnswer = rawSelectedAnswer === null ? null : Number(rawSelectedAnswer);
 
-  const practice = await latestPractice(safeUsername);
+  const practice = await latestPractice(safeUsername, topic);
   if (!practice) {
     return res.status(404).json({ message: 'Start a practice first.' });
   }
@@ -222,33 +276,17 @@ router.post('/answer', withPracticeUser(async (req, res, safeUsername) => {
   return sendPractice(req, res, practice);
 }));
 
-router.get('/history', withPracticeUser(async (req, res, safeUsername) => {
-  const baseFilter = completedFilter(safeUsername);
-
-  const attempts = await Practice.find(baseFilter)
+router.get('/:topic/history', withPracticeUser(async (req, res, safeUsername, topic) => {
+  const attempts = await Practice.find({ ...completedFilter(safeUsername), topic: { $eq: topic } })
     .sort({ attemptNumber: -1 })
     .limit(50)
     .lean()
     .exec();
 
-  let passes = attempts.length
-    ? await Practice.countDocuments({
-        ...baseFilter,
-        accuracy: { $gte: PASS_ACCURACY },
-        attemptNumber: { $lt: attempts.at(-1).attemptNumber },
-      }).exec()
-    : 0;
-
-  const ranks = new Map();
-  for (const a of attempts.toReversed()) {
-    if (a.accuracy >= PASS_ACCURACY) passes++;
-    ranks.set(a.attemptNumber, rankFromPasses(passes));
-  }
-
   return res.json(
     attempts.map((a) => ({
       attemptNumber: a.attemptNumber,
-      rank: ranks.get(a.attemptNumber),
+      rank: a.rank,
       accuracy: a.accuracy,
       completedAt: a.completedAt,
       results: a.questions.map((question) => {
@@ -266,51 +304,13 @@ router.get('/history', withPracticeUser(async (req, res, safeUsername) => {
   );
 }));
 
-router.get('/stats', async (req, res, next) => {
-  try {
-    const safeUsername = sanitizeUsername(req.practiceUsername);
-    const [stats] = await Practice.aggregate([
-      { $match: completedFilter(safeUsername) },
-      {
-        $group: {
-          _id: null,
-          attempts: { $sum: 1 },
-          averageAccuracy: { $avg: '$accuracy' },
-          bestAccuracy: { $max: '$accuracy' },
-          seconds: { $sum: { $sum: '$questions.elapsedSeconds' } },
-          timed: {
-            $sum: {
-              $size: {
-                $filter: { input: '$questions', cond: { $isNumber: '$$this.elapsedSeconds' } },
-              },
-            },
-          },
-          questions: { $sum: { $size: '$questions' } },
-          timeouts: {
-            $sum: {
-              $size: { $filter: { input: '$questions', cond: '$$this.timedOut' } },
-            },
-          },
-        },
-      },
-    ]);
-
-    return res.json({
-      attempts: stats?.attempts ?? 0,
-      averageAccuracy: stats?.averageAccuracy ?? null,
-      bestAccuracy: stats?.bestAccuracy ?? null,
-      averageSecondsPerQuestion: stats?.timed ? stats.seconds / stats.timed : null,
-      timeoutRate: stats?.questions ? stats.timeouts / stats.questions : null,
-    });
-  } catch (err) {
-    return next(err);
-  }
-});
-
 router.use((err, req, res, next) => {
   if (res.headersSent) return next(err);
   if (err.status === 401) {
     return res.sendStatus(401);
+  }
+  if (err.status === 403) {
+    return res.status(403).json({ message: err.message });
   }
   if (err.name === 'VersionError' || err.code === 11000 || err.cause?.code === 11000) {
     return res.status(409).json({ message: 'The practice changed in another request. Reload it to continue.' });

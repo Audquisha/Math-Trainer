@@ -1,5 +1,13 @@
 const mongoose = require('mongoose')
 const Schema = mongoose.Schema;
+const { MAX_RANK, RANKED_TOPICS } = require('../utils/topics');
+
+const rankField = (minRank) => ({ type: Number, default: minRank, min: 0, max: MAX_RANK });
+
+const topicRanksSchema = new Schema(
+    Object.fromEntries(RANKED_TOPICS.map(topic => [topic.id, rankField(topic.minRank)])),
+    { _id: false }
+);
 
 const userSchema = new Schema({
     opid: {
@@ -32,11 +40,10 @@ const userSchema = new Schema({
         type: Boolean,
         default: false
     },
-    rank: {
-        type: Number,
-        default: 0,
-        min: 0,
-        max: 6
+    rank: rankField(0),
+    ranks: {
+        type: topicRanksSchema,
+        default: () => ({})
     }
 })
 
