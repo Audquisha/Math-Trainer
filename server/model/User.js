@@ -28,6 +28,10 @@ const userSchema = new Schema({
         type: String,
         required: [true, 'Username required']
     },
+    darkMode: {
+        type: Boolean,
+        default: false
+    },
     rank: {
         type: Number,
         default: 0,
