@@ -63,7 +63,7 @@ describe('real MongoDB regression tests', { skip: !process.env.TEST_MONGO_URI },
     const login = await request(app).post('/api/auth/login').send(user);
     assert.equal(login.status, 200);
     const profile = await request(app).get('/api/profile').set('Authorization', `Bearer ${login.body.accessToken}`);
-    assert.deepEqual(profile.body, { firstName: 'New', lastName: 'Student', username: 'new-student', role: 'student', rank: 0 });
+    assert.deepEqual(profile.body, { firstName: 'New', lastName: 'Student', username: 'new-student', role: 'student', rank: 0, darkMode: false });
     const history = await request(app).get('/api/practice/history').set('Authorization', `Bearer ${login.body.accessToken}`);
     assert.deepEqual(history.body, []);
   });

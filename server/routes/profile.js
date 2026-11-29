@@ -33,15 +33,35 @@ router.get('/', async (req, res) => {
         username: user.username,
         role: user.role,
         rank: user.rank ?? 0,
+        darkMode: user.darkMode ?? false,
     
     });
     
 });
 
+router.patch('/settings', async (req, res) => {
+  const darkMode = req.body?.darkMode;
+  if (typeof darkMode !== 'boolean') {
+    return res.status(400).json({ message: 'Dark Mode must be true or false.' });
+  }
+
+  const user = await User.findOneAndUpdate(
+    { username: req.profileUsername },
+    { $set: { darkMode } },
+    { new: true, sanitizeFilter: true }
+  );
+  if (!user) {
+    return res.status(404).json({ message: 'User not found!' });
+  }
+  res.json({ darkMode: user.darkMode });
+});
+
 router.use((err, req, res, next) => {
   if (res.headersSent) return next(err);
   
-  res.status(500).json({ message: 'Unable to load profile. Please try again.' });
+  res.status(500).json({ message: req.method === 'PATCH'
+    ? 'Unable to save settings. Please try again.'
+    : 'Unable to load profile. Please try again.' });
 });
 
 module.exports = router;
